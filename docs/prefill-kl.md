@@ -16,6 +16,7 @@ during greedy decode. That does not scale to thousands of positions, and the ref
    scalars leave the worker.
 4. `compare`: bitwise equality of two score runs.
 5. `analyze`: offline report over several score runs and, optionally, per-question accuracy (no GPU, NumPy only).
+6. `full32`: offline report of greedy prefix match with the reference (see [Full32](#full32-greedy-prefix-match)).
 
 Engine settings: one GPU, prefix caching off, one sequence per call, torch inductor `deterministic=True`. Each
 step checks that the hook's target log-probability matches the engine's own prompt log-probability (tolerance 1e-3).
@@ -49,6 +50,16 @@ python3 -m m31eval.prefill_kl.run compare score_r1 score_r2
 # offline, any Python with NumPy (no GPU):
 python3 -m m31eval.prefill_kl.run analyze --answers answers.jsonl --run rtn=score_rtn_r1 --run gptq=score_gptq_r1 \
         [--accuracy bf16=gpqa_bf16.jsonl --accuracy rtn=gpqa_rtn.jsonl ...] --out analysis/kl
+
+# Full32: greedy continuations with the engine in this process, then the offline comparison
+GREEDY='{"temperature": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0}'
+VLLM_ENABLE_V1_MULTIPROCESSING=0 python3 -m m31eval.prefill_kl.run gen --model BF16 --moe-backend triton \
+        --prompts prompts.jsonl --answers 1 --max-tokens 128 --sampling "$GREEDY" --out greedy_bf16_r1.jsonl
+VLLM_ENABLE_V1_MULTIPROCESSING=0 python3 -m m31eval.prefill_kl.run gen --model CKPT --moe-backend emulation \
+        --linear-backend emulation --prompts prompts.jsonl --answers 1 --max-tokens 128 --sampling "$GREEDY" \
+        --out greedy_ckpt_r1.jsonl
+python3 -m m31eval.prefill_kl.run full32 --reference greedy_bf16_r1.jsonl,greedy_bf16_r2.jsonl \
+        --run ckpt=greedy_ckpt_r1.jsonl,greedy_ckpt_r2.jsonl [--accuracy ckpt=aime_ckpt.jsonl ...] --out analysis/full32
 ```
 
 `render` reads the fidelity dataset rows `{id, domain, messages, tools?}` and writes `{id, domain, n_prompt_tokens,
@@ -97,6 +108,9 @@ Every array row is one answer position, so `analyze` reads `score_*/seqs` withou
 - **Accuracy agreement**: Kendall tau between -KL and accuracy, with the KL prompts and the benchmark questions
   resampled independently, an exact permutation test, and pairwise comparison against per-question paired
   bootstrap intervals of accuracy.
+- **Pairwise agreement rate** (the QDA paper's measure, §4.2 and App. C; the QDA code does not compute it): the share
+  of model pairs that KL orders as accuracy does, at every length. As in the paper, pairs whose accuracies differ by
+  less than 0.05 points are dropped (`--min-acc-gap`).
 
 On the Qwen3.6 runs, `analyze` reproduces the experiment's earlier analysis script exactly: KL, intervals, thresholds
 by length and by prompt count, GPQA accuracy and its intervals, tau and the permutation p-value.
@@ -111,11 +125,61 @@ Main findings on the five routed-expert MXFP4 checkpoints:
 - Both metrics give the same order for the routed-expert checkpoints.
 - K = 20, 128 and 2000 give the same order and the same threshold, and their KL differs by less than 2%.
 
-### Cost (one MI355)
+### Recommended settings (from the X1 checkpoints)
 
-- Reference: 9.4 min to generate and 4.5 min to prefill, once.
-- Each candidate score: 3.7-4.1 min, or 5-7 min including engine start.
-- GPQA-Diamond x16 on the same card: 10-12 h.
+The routed-expert checkpoints cannot test the KL: their accuracy differences are within the benchmark noise. The X1
+checkpoints (routed experts + attention + Gated DeltaNet, the paper's scope) lose 2-8 points and are used here. On
+them the KL orders AIME26 x32 like accuracy in 6/6 pairs and GPQA x16 in 5/6 (the reversed pair differs by 0.6
+points). [Results](qwen36-mxfp4-progress.md).
+
+| Setting | Recommendation | Evidence on X1 |
+|---|---|---|
+| K | 128 (QDA's default, `qda_kl/cli.py` `--top-k`) | K = 20, 128, 2000 give the same order and threshold; K = 128 is 0.3% below K = 2000 with 1/16 of the 26 GB reference |
+| Answer length | at least 2,048 tokens; 8,192 is safest | Up to 1,024 tokens the two closest checkpoints (paper calibration vs A-small) are ordered against accuracy; from 2,048 the order matches. Threshold: 1.6% at 1K, 1.4% at 2K, 1.2% at 8K |
+| Prompts | 150-300 (2 answers each) | Threshold at 8K: 3.0% with 48 prompts, 2.1% with 96, 1.6% with 150, 1.2% with 300; the closest X1 pair differs by 3.0% |
+| Repeats | one score per checkpoint | Deterministic kernels: two scores agree at every position |
+
+### Cost (one MI355, after the engine has started)
+
+| Step | Time |
+|---|---|
+| Reference: `gen` 600 answers x <= 8,192 tokens, and `ref` Top-2000 | 9.4 min and 4.5 min, once |
+| Candidate: `score` (KL and top-1 in one prefill) | 3.7-4.0 min |
+| Candidate: Full32 `gen` (300 prompts, greedy, 128 tokens) | 1.0-1.2 min |
+| Engine start, per step | about 2 min |
+| GPQA-Diamond x16 / AIME26 x32 on the same card | about 11 h / 13-15 h |
+
+## Full32 (greedy prefix match)
+
+The share of prompts whose greedy continuation equals the reference model's for the first N tokens (Unsloth's
+divergence measure). `full32` reads `gen` outputs made with greedy sampling and reports, for N = 8, 16, 32, 64 and
+128: the match rate with a prompt-bootstrap interval (stratified by domain), how many model pairs it separates, the
+run-to-run repeatability and, with `--accuracy`, the pairwise agreement rate with accuracy.
+
+Greedy decoding is reproducible only if the batch schedule does not depend on timing. A served engine adds requests as
+they arrive, and the batch composition changes the kernels' numerics: on Qwen3.6, 4 of 9 MXFP4 checkpoints gave
+different continuations in two server runs (as few as 4/300 identical). Run `gen` with the engine in the calling
+process (`VLLM_ENABLE_V1_MULTIPROCESSING=0`, all prompts in one call) or with `--batch-size 1`: both gave 300/300
+identical continuations in every run.
+
+Results on the four X1 checkpoints (300 prompts, thinking on, three runs each, all identical):
+
+| X1 checkpoint | N = 8 | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|
+| GPTQ, paper calibration | 62.0% | 51.3% | 21.0% | 5.0% | 0.7% |
+| GPTQ, A-small | 60.7% | 49.7% | 24.7% | 5.3% | 1.0% |
+| GPTQ, pileval | 60.0% | 49.0% | 22.7% | 7.0% | 1.3% |
+| RTN | 58.0% | 49.3% | 15.7% | 3.0% | 0.7% |
+| pairs separated | 0/6 | 0/6 | 3/6 | 1/6 | 0/6 |
+| pairwise agreement with AIME26 | 6/6 | 5/6 | 4/6 | 3/6 | 2/6 |
+
+- Short N: most prompts match and the checkpoints differ by 2-4 points, less than the interval (about +-5 points); no
+  pair is separated, so the high agreement at N = 8 and 16 is not reliable (at N = 16 the agreement with GPQA x16
+  is 6/6 in these runs and 4/6 or 5/6 in the two server runs of the same checkpoints).
+- N = 32 is the only length that separates checkpoints: RTN is worse than the three GPTQ builds. It does not order
+  the GPTQ builds.
+- Full32 tells quantization levels apart (routed experts vs X1: 17/20 pairs at N = 32) but not checkpoints within a
+  level. Use N = 32 as a quick check and the KL to compare recipes. Thinking off lowers its agreement further.
 
 ## Smoke test (Qwen3.6-35B-A3B, 10 answers x <= 256 tokens, 2,353 positions)
 

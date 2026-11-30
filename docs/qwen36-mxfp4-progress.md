@@ -98,6 +98,12 @@ IFBench x16 (prompt-level loose):
   - The KL order within X1 is paper calibration < A-small < GPTQ (pileval) < RTN. The AIME order is the same, and
     so is the GPQA order, except RTN and GPTQ (pileval). Those two differ by 0.6 points, inside the noise.
 
+- **Pairwise agreement rate** within X1 (the paper's rule: pairs whose accuracies differ by less than 0.05 points
+  are dropped): AIME26 6/6 and GPQA 5/6 at full length. With answers cut to 1,024 tokens or fewer: 5/6 and 4/6,
+  because the paper-calibration and A-small checkpoints swap.
+- **Full32** (greedy first 32 tokens equal to BF16's, see [prefill-kl.md](prefill-kl.md#full32-greedy-prefix-match)):
+  separates the two quantization levels but within X1 only RTN from the GPTQ builds; agreement with AIME26 4/6.
+
 ## Cost (one MI355)
 
 | Step | Time |
@@ -107,8 +113,9 @@ IFBench x16 (prompt-level loose):
 | Quantize GPTQ, paper calibration (3.69M tokens, 902 rows of 4,096) | 3.5 h |
 | Quantize GPTQ, A-small (786k positions, 1,536 rows of 512) | 3.0 h |
 | Quantize GPTAQ / Qronos | 2.85 h each |
-| KL reference | 14 min, once |
+| KL reference (`gen` + `ref`) | 9.4 + 4.5 min, once |
 | KL score per candidate | 3.7-4.1 min |
+| Full32 greedy generation per candidate (300 prompts x 128 tokens) | 1.0-1.2 min |
 | GPQA x16 / AIME26 x32 / IFBench x16 | about 11 / 13-15 / 19 h |
 
 Calibration time grows with the number of rows more than with the number of tokens.
