@@ -143,6 +143,25 @@ def kendall_tau_b(x, y) -> np.ndarray:
         return np.where(den > 0, (sx * sy).sum(1) / den, np.nan)
 
 
+def pairwise_agreement(score: dict[str, float], acc: dict[str, float], min_gap: float = 0.05,
+                       higher_is_better: bool = True) -> dict:
+    """Share of model pairs that ``score`` orders as accuracy does (the QDA paper's agreement rate, §4.2 / App. C).
+
+    Pairs whose accuracies differ by less than ``min_gap`` points are dropped, as in the paper; a pair with equal
+    scores counts as disagreeing. ``higher_is_better=False`` for scores such as KL.
+    """
+    agree = n = ties = 0
+    for a, b in itertools.combinations([m for m in score if m in acc], 2):
+        da = acc[a] - acc[b]
+        if abs(da) < min_gap:
+            continue
+        n += 1
+        ds = (score[a] - score[b]) * (1 if higher_is_better else -1)
+        ties += ds == 0
+        agree += ds * da > 0
+    return {'agree': int(agree), 'pairs': n, 'ties': int(ties), 'rate': agree / n if n else None, 'min_gap': min_gap}
+
+
 def pair_stats(point_a: float, point_b: float, boot_a: np.ndarray, boot_b: np.ndarray) -> dict:
     d = np.log(boot_a) - np.log(boot_b)
     p0 = float(np.log(point_a) - np.log(point_b))
@@ -160,7 +179,8 @@ def threshold(ses) -> dict:
 
 # ----------------------------------------------------------------------------- analysis
 def analyze(answers: list[dict], runs: dict[str, Path], ks=None, lens=LENS, boot: int = 4000,
-            prompt_counts=(48, 96, 150), subset_boot: int = 2000, accuracy: dict[str, Path] | None = None) -> dict:
+            prompt_counts=(48, 96, 150), subset_boot: int = 2000, accuracy: dict[str, Path] | None = None,
+            min_gap: float = 0.05) -> dict:
     names = list(runs)
     if ks is None:
         ks = sorted(set.intersection(*(set(store.read_manifest(p)['ks']) for p in runs.values())))
@@ -248,12 +268,13 @@ def analyze(answers: list[dict], runs: dict[str, Path], ks=None, lens=LENS, boot
                                                           ref_order)[0]) for li, L in enumerate(lens)}
 
     if accuracy:
-        res['accuracy'] = agreement(accuracy, point, boots, names, ki, lens, boot)
+        res['accuracy'] = agreement(accuracy, point, boots, names, ki, lens, boot, min_gap)
     return res
 
 
-def agreement(accuracy: dict[str, Path], point, boots, names, ki, lens, boot) -> dict:
-    """Accuracy per model with question-bootstrap intervals, accuracy pairs, and Kendall tau(-KL, accuracy)."""
+def agreement(accuracy: dict[str, Path], point, boots, names, ki, lens, boot, min_gap: float = 0.05) -> dict:
+    """Accuracy per model with question-bootstrap intervals, accuracy pairs, Kendall tau(-KL, accuracy) and the
+    pairwise agreement rate by length."""
     acc = {m: load_accuracy(p) for m, p in accuracy.items()}
     models = list(acc)  # a model with accuracy but no run is the reference (KL 0)
     qs = sorted(set.intersection(*(set(acc[m]) for m in models)))
@@ -278,6 +299,8 @@ def agreement(accuracy: dict[str, Path], point, boots, names, ki, lens, boot) ->
         dkl = kl_of(a, full) - kl_of(b, full)
         out['pairs'][f'{a}|{b}'] = {'diff_pts': dacc, 'ci_pts': [100 * lo, 100 * hi], 'acc_sig': bool(lo > 0 or hi < 0),
                                     'dKL': float(dkl), 'concordant': bool(dkl * dacc < 0) if dkl and dacc else None}
+    out['pairwise_agreement'] = {L: pairwise_agreement({m: kl_of(m, li) for m in models}, out['accuracy'], min_gap,
+                                                       higher_is_better=False) for li, L in enumerate(lens)}
     if len(models) >= 3:
         accp = np.array([A[m].mean() for m in models])
         out['tau_by_len'] = {}
@@ -365,6 +388,9 @@ def report(res: dict) -> str:
         for p, v in acc['pairs'].items():
             out.append(f"| {p.replace('|', ' / ')} | {v['diff_pts']:+.2f} | [{v['ci_pts'][0]:+.2f}, {v['ci_pts'][1]:+.2f}] | "
                        f"{'yes' if v['acc_sig'] else 'no'} | {v['dKL']:+.5f} | {v['concordant']} |")
+        pa = acc['pairwise_agreement'][lens[full]]
+        out.append(f"\nPairwise agreement with accuracy at full length (pairs with an accuracy gap of at least "
+                   f"{pa['min_gap']} points): {pa['agree']}/{pa['pairs']}.")
         if 'tau_by_len' in acc:
             t = acc['tau_by_len'][lens[full]]
             out.append(f"\nKendall tau(-KL, accuracy) at full length: {t['tau']:+.2f}, bootstrap 95% "
@@ -393,7 +419,7 @@ def cmd_analyze(args) -> None:
     res = analyze(answers, runs, ks=[int(k) for k in args.ks.split(',')] if args.ks else None,
                   lens=[int(x) for x in args.lens.split(',')], boot=args.boot,
                   prompt_counts=[int(x) for x in args.prompt_counts.split(',') if x],
-                  accuracy=_named(args.accuracy))
+                  accuracy=_named(args.accuracy), min_gap=args.min_acc_gap)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     Path(str(out) + '.json').write_text(json.dumps(res, indent=1, default=float))

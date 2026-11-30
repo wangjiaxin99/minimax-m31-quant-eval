@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from m31eval.prefill_kl import store
-from m31eval.prefill_kl.analyze import analyze, kendall_tau_b, prompt_weights, report
+from m31eval.prefill_kl.analyze import analyze, kendall_tau_b, pairwise_agreement, prompt_weights, report
+from m31eval.prefill_kl.full32 import full32, match_at
+from m31eval.prefill_kl.full32 import report as full32_report
 from m31eval.prefill_kl.render import normalize, render_rows
 from m31eval.prefill_kl.run import check_backends
 
@@ -95,6 +97,53 @@ class AnalyzeTest(unittest.TestCase):
     def test_kendall_tau_b(self):
         self.assertAlmostEqual(kendall_tau_b([1, 2, 3], [10, 20, 30])[0], 1.0)
         self.assertAlmostEqual(kendall_tau_b([1, 2, 3], [30, 20, 10])[0], -1.0)
+
+
+class PairwiseAgreementTest(unittest.TestCase):
+    def test_paper_rule_drops_close_accuracy_pairs(self):
+        acc = {'a': 80.0, 'b': 79.0, 'c': 78.98, 'd': 70.0}
+        kl = {'a': 0.01, 'b': 0.03, 'c': 0.02, 'd': 0.05}  # b and c are reversed, but 0.02 points apart
+        r = pairwise_agreement(kl, acc, higher_is_better=False)
+        self.assertEqual((r['agree'], r['pairs']), (5, 5))
+        r = pairwise_agreement(kl, acc, min_gap=0.0, higher_is_better=False)
+        self.assertEqual((r['agree'], r['pairs']), (5, 6))
+        r = pairwise_agreement({'a': 1.0, 'b': 1.0}, {'a': 80.0, 'b': 70.0})
+        self.assertEqual((r['agree'], r['pairs'], r['ties']), (0, 1, 1))
+
+
+class Full32Test(unittest.TestCase):
+    def test_match_counts_repeats_and_agreement(self):
+        self.assertTrue(match_at([1, 2, 3], [1, 2, 4], 2))
+        self.assertFalse(match_at([1, 2, 3], [1, 2, 4], 3))
+        self.assertTrue(match_at([1, 2], [1, 2], 8))       # both ended identically before N
+        self.assertFalse(match_at([1, 2], [1, 2, 3], 8))
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+
+            def write(name, answers):
+                f = root / f'{name}.jsonl'
+                f.write_text(''.join(json.dumps({'id': f'p{i}', 'domain': 'math' if i % 2 else 'chat', 'draw': 0,
+                                                 'answer_token_ids': a}) + '\n' for i, a in enumerate(answers)))
+                return f
+            ref = [[i, 1, 2, 3, 4, 5, 6, 7] for i in range(10)]
+            good = [a if i < 8 else a[:2] + [0] * 6 for i, a in enumerate(ref)]     # 8/10 match at N=4
+            bad = [a if i < 3 else a[:2] + [0] * 6 for i, a in enumerate(ref)]      # 3/10
+            bad2 = [a if i < 4 else a[:2] + [0] * 6 for i, a in enumerate(ref)]     # a different second run
+            accs = {}
+            for m, p in (('good', 0.9), ('bad', 0.5)):
+                accs[m] = root / f'acc_{m}.jsonl'
+                accs[m].write_text(''.join(json.dumps({'question': q, 'score': float(q < 10 * p)}) + '\n'
+                                           for q in range(10)))
+            res = full32([write('ref', ref)], {'good': [write('g1', good), write('g2', good)],
+                                               'bad': [write('b1', bad), write('b2', bad2)]},
+                         lens=(2, 4), boot=200, accuracy=accs)
+            self.assertEqual(res['by_model']['good']['match'], {2: 100.0, 4: 80.0})
+            self.assertEqual(res['by_model']['bad']['match'][4], 30.0)
+            self.assertEqual(res['by_model']['good']['repeat_identical'], 10)
+            self.assertEqual(res['by_model']['bad']['repeat_identical'], 9)
+            self.assertEqual(res['pairs'][2]['separated'], 0)
+            self.assertEqual((res['agreement'][4]['agree'], res['agreement'][4]['pairs']), (1, 1))
+            self.assertIn('pairwise agreement', full32_report(res))
 
 
 class RenderTest(unittest.TestCase):

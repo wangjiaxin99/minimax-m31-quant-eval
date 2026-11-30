@@ -13,6 +13,7 @@ stops if a requested emulation backend was not bound.
   score   answers.jsonl + reference/ -> run/   (candidate prefill, KL for each K per answer token)
   compare run_a run_b                      (bitwise equality of two score runs)
   analyze answers.jsonl + runs -> report    (offline: KL tables, resolution, length / K / prompt studies)
+  full32  greedy gen outputs -> report      (offline: greedy prefix match with the reference, N = 8 ... 128)
 """
 from __future__ import annotations
 
@@ -240,6 +241,11 @@ def cmd_analyze(args):
     run(args)
 
 
+def cmd_full32(args):
+    from m31eval.prefill_kl.full32 import cmd_full32 as run
+    run(args)
+
+
 def add_parser(commands):
     p = commands.add_parser('prefill-kl', help='Long teacher-forced KL scored inside vLLM (offline engine)')
     sub = p.add_subparsers(dest='action', required=True)
@@ -300,8 +306,20 @@ def add_parser(commands):
     an.add_argument('--lens', default='32,64,128,256,512,1024,2048,4096,8192')
     an.add_argument('--prompt-counts', default='48,96,150')
     an.add_argument('--boot', type=int, default=4000)
+    an.add_argument('--min-acc-gap', type=float, default=0.05,
+                    help='pairwise agreement drops pairs whose accuracies differ by less (points; QDA paper: 0.05)')
     an.add_argument('--out', required=True, help='output prefix; writes .json and .md')
     an.set_defaults(func=cmd_analyze)
+    f3 = sub.add_parser('full32')
+    f3.add_argument('--reference', required=True, help='greedy gen output(s) of the reference model, comma-separated '
+                                                       '(two or more also check its repeatability)')
+    f3.add_argument('--run', action='append', required=True, help='NAME=gen_r1.jsonl[,gen_r2.jsonl,...], once per model')
+    f3.add_argument('--accuracy', action='append', help='NAME=jsonl of {question, score} rows')
+    f3.add_argument('--lens', default='8,16,32,64,128')
+    f3.add_argument('--boot', type=int, default=4000)
+    f3.add_argument('--min-acc-gap', type=float, default=0.05)
+    f3.add_argument('--out', required=True, help='output prefix; writes .json and .md')
+    f3.set_defaults(func=cmd_full32)
     return p
 
 
