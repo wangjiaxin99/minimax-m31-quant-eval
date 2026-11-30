@@ -40,6 +40,9 @@ def open_engine(args):
                   enable_prefix_caching=False, seed=0, language_model_only=True, moe_backend=args.moe_backend,
                   linear_backend=args.linear_backend, worker_extension_cls=EXTENSION,
                   compilation_config={'inductor_compile_config': {'deterministic': True}})
+    # Extra engine arguments, e.g. the serving flags of an existing deployment (tensor_parallel_size, block_size,
+    # kv_cache_dtype, attention_config, language_model_only=False, ...); they override the defaults above.
+    kwargs.update(json.loads(args.engine_args or '{}'))
     llm = LLM(**kwargs)
     llm.collective_rpc('prefill_kl_install')
     return llm, {k: v for k, v in kwargs.items() if k != 'worker_extension_cls'}
@@ -248,6 +251,8 @@ def add_parser(commands):
                        help='quantized dense GEMM backend (vLLM --linear-backend); emulation for MXFP4 dense layers')
         q.add_argument('--max-model-len', type=int, default=65536)
         q.add_argument('--gpu-memory-utilization', type=float, default=0.80)
+        q.add_argument('--engine-args', help='JSON of extra vllm.LLM arguments that override the defaults, e.g. '
+                                             '{"tensor_parallel_size": 4, "kv_cache_dtype": "nvfp4"}')
 
     rd = sub.add_parser('render')
     rd.add_argument('--src', required=True, help='JSONL rows {id, domain, messages, tools?}')

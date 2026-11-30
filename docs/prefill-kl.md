@@ -27,7 +27,13 @@ e.g. `EmulationMxfp4LinearKernel` or `AiterMxfp4LinearKernel`) and the `VLLM_*` 
 `emulation` backend was requested and another kernel was bound.
 
 The worker extension is adapted from QDA (`qda_kl/vllm_hooks.py`, https://github.com/humanfia/qda, Apache-2.0) and
-needs vLLM's V2 GPU model runner (vLLM 0.34).
+needs vLLM's V2 GPU model runner (used with vLLM 0.32 and 0.34). With tensor parallelism every rank computes the same
+scalars (ROCm gathers the full vocabulary on each rank) and rank 0's are kept.
+
+Engine defaults: one GPU, `language_model_only`, prefix caching off. `--engine-args` takes a JSON object of extra
+`vllm.LLM` arguments that override these defaults, for example to reproduce a deployment's serving flags:
+`--engine-args '{"tensor_parallel_size": 4, "block_size": 128, "kv_cache_dtype": "nvfp4"}'`. The manifest records
+the merged arguments.
 
 ## Commands (inside the vLLM container)
 
