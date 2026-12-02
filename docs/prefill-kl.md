@@ -72,7 +72,7 @@ is the reference, with KL 0. It writes `<out>.json` (all numbers) and `<out>.md`
 - `answers.jsonl`: `{key, id, domain, draw, seed, prompt_len, finish_reason, prompt_token_ids, answer_token_ids}`.
 - `reference/seqs/NNNNN.npz`: `topv` f32 [n, K], `topi` i32 [n, K], `log_rest` f32 [n], `tgt` f32 [n].
 - `score_*/seqs/NNNNN.npz`: `kl_<K>` f64 [n], `flip` bool [n], `tgt` f32 [n]; `manifest.json` holds a summary
-  (answer-mean and token-mean KL per K, top-1 flip rate), the engine arguments, the vLLM version and the bound kernels.
+  (answer-mean and token-mean KL per K, top-1 flip rate and top-1 agreement = 1 - flip rate), the engine arguments, the vLLM version and the bound kernels.
 
 Row j of every array belongs to answer token j, so any prefix length (32, 256, ...) can be analysed offline.
 

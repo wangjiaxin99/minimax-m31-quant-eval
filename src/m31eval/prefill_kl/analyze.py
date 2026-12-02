@@ -203,6 +203,7 @@ def analyze(answers: list[dict], runs: dict[str, Path], ks=None, lens=LENS, boot
     res['kl_ci'] = {m: ci(boots[MAIN][m][:, ki, full]) for m in names}
     res['kl_ci_by_mode'] = {mode: {m: ci(boots[mode][m][:, ki, full]) for m in names} for mode in MODES}
     res['top1_flip_rate'] = {m: float(data[m]['flips'].sum() / data[m]['total'].sum()) for m in names}
+    res['top1_agreement'] = {m: 1 - v for m, v in res['top1_flip_rate'].items()}
 
     # pairs and thresholds by length / K / aggregation
     positive = [m for m in names if point[MAIN][m][ki, full] > 0]
@@ -334,13 +335,13 @@ def report(res: dict) -> str:
     out = [f"# prefill-kl analysis\n\n{res['answers']} answers of {res['prompts']} prompts, {res['positions']:,} "
            f"positions; bootstrap {res['boot']} over prompts, stratified by domain.\n",
            f'## KL (first {L} positions, K = {kmax}, {mm} mean)\n',
-           '| Model | KL | 95% interval | KL (' + other + ' mean) | Top-1 flip | vs ' + str(base) + ' |', '|---|---|---|---|---|---|']
+           '| Model | KL | 95% interval | KL (' + other + ' mean) | Top-1 agreement | vs ' + str(base) + ' |', '|---|---|---|---|---|---|']
     for m in names:
         v = res['kl'][mm][m][ki][full]
         lo, hi = res['kl_ci'][m]
         rel = _pct(100 * (v / res['kl'][mm][base][ki][full] - 1)) if base and v > 0 and m != base else '-'
         out.append(f"| {m} | {v:.5f} | [{lo:.5f}, {hi:.5f}] | {res['kl'][other][m][ki][full]:.5f} | "
-                   f"{100 * res['top1_flip_rate'][m]:.2f}% | {rel} |")
+                   f"{100 * res['top1_agreement'][m]:.2f}% | {rel} |")
     key = f'{mm}|L{L}|K{kmax}'
     if key in res['pairs']:
         out += ['\n## Pairs (relative KL difference, 95% interval of ln ratio)\n',

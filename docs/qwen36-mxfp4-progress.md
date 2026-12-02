@@ -47,7 +47,7 @@ Kept in BF16 in every checkpoint: router, shared expert and its gate, Gated Delt
 
 | Metric | Setting | Rounds |
 |---|---|---|
-| KL, Top-1 flip | quick300: 300 prompts x 2 BF16 answers (<= 8,192 tokens, 1,709,308 positions), Top-2000 reference, one prefill on both sides | each checkpoint scored twice |
+| KL, Top-1 agreement | quick300: 300 prompts x 2 BF16 answers (<= 8,192 tokens, 1,709,308 positions), Top-2000 reference, one prefill on both sides | each checkpoint scored twice |
 | Full32 | greedy first N tokens equal to BF16's, thinking on, in-process engine ([prefill-kl.md](prefill-kl.md#full32-greedy-prefix-match)) | 3 runs |
 | GPQA-Diamond | 198 questions | x16 |
 | AIME26 | 30 questions | x32 |
@@ -71,16 +71,18 @@ Kept in BF16 in every checkpoint: router, shared expert and its gate, Gated Delt
 
 ## Part A: routed experts only
 
-### KL, Top-1 flip and Full32 (8,192 positions, K = 2000, token mean)
+### KL, Top-1 agreement and Full32 (8,192 positions, K = 2000, token mean)
 
-| Model | KL | 95% interval | Top-1 flip | Answer mean (old metric) | Full32 @32 (95% interval) |
+Top-1 agreement = share of positions where the checkpoint's argmax equals the BF16 reference token (100% minus the top-1 flip rate).
+
+| Model | KL | 95% interval | Top-1 agreement | Answer mean (old metric) | Full32 @32 (95% interval) |
 |---|---|---|---|---|---|
-| BF16 (self) | 0 | - | 0 | 0 | 100 |
-| MXFP4-RTN | 0.02068 | [0.01977, 0.02158] | 3.96% | 0.02774 | 35.7 (30.7, 40.7) |
-| MXFP4-LH | 0.02147 | [0.02056, 0.02240] | 4.02% | 0.02851 | 34.7 (29.7, 39.7) |
-| MXFP4-GPTQ | 0.02200 | [0.02105, 0.02294] | 4.09% | 0.02931 | 33.7 (28.7, 39.0) |
-| MXFP4-GPTAQ | 0.02250 | [0.02157, 0.02347] | 4.11% | 0.02934 | 30.0 (25.3, 35.0) |
-| MXFP4-Qronos | 0.02390 | [0.02291, 0.02491] | 4.25% | 0.03134 | 28.7 (24.0, 33.7) |
+| BF16 (self) | 0 | - | 100% | 0 | 100 |
+| MXFP4-RTN | 0.02068 | [0.01977, 0.02158] | 96.04% | 0.02774 | 35.7 (30.7, 40.7) |
+| MXFP4-LH | 0.02147 | [0.02056, 0.02240] | 95.98% | 0.02851 | 34.7 (29.7, 39.7) |
+| MXFP4-GPTQ | 0.02200 | [0.02105, 0.02294] | 95.91% | 0.02931 | 33.7 (28.7, 39.0) |
+| MXFP4-GPTAQ | 0.02250 | [0.02157, 0.02347] | 95.89% | 0.02934 | 30.0 (25.3, 35.0) |
+| MXFP4-Qronos | 0.02390 | [0.02291, 0.02491] | 95.75% | 0.03134 | 28.7 (24.0, 33.7) |
 
 - Every checkpoint was scored twice: all 600 answers and all 1,709,308 positions were bitwise identical. BF16 scored
   against itself gives KL 0.
@@ -108,15 +110,15 @@ Kept in BF16 in every checkpoint: router, shared expert and its gate, Gated Delt
 
 ## Part B: X1
 
-### KL, Top-1 flip and Full32 (8,192 positions, K = 2000, token mean)
+### KL, Top-1 agreement and Full32 (8,192 positions, K = 2000, token mean)
 
-| Model | KL | 95% interval | vs X1-RTN | Top-1 flip | Answer mean (old metric) | Full32 @32 (95% interval) |
+| Model | KL | 95% interval | vs X1-RTN | Top-1 agreement | Answer mean (old metric) | Full32 @32 (95% interval) |
 |---|---|---|---|---|---|---|
-| BF16 (self) | 0 | - | - | 0 | 0 | 100 |
-| X1-GPTQ (paper calibration) | 0.06957 | [0.06696, 0.07231] | -22.4% | 7.29% | 0.08460 | 21.0 (16.7, 25.3) |
-| X1-GPTQ (A-small) | 0.07164 | [0.06883, 0.07456] | -20.0% | 7.40% | 0.08433 | 24.7 (20.0, 29.3) |
-| X1-GPTQ (pileval) | 0.08159 | [0.07852, 0.08479] | -8.9% | 7.92% | 0.09308 | 22.7 (18.3, 27.3) |
-| X1-RTN | 0.08961 | [0.08621, 0.09308] | - | 8.33% | 0.10253 | 15.7 (12.0, 19.7) |
+| BF16 (self) | 0 | - | - | 100% | 0 | 100 |
+| X1-GPTQ (paper calibration) | 0.06957 | [0.06696, 0.07231] | -22.4% | 92.71% | 0.08460 | 21.0 (16.7, 25.3) |
+| X1-GPTQ (A-small) | 0.07164 | [0.06883, 0.07456] | -20.0% | 92.60% | 0.08433 | 24.7 (20.0, 29.3) |
+| X1-GPTQ (pileval) | 0.08159 | [0.07852, 0.08479] | -8.9% | 92.08% | 0.09308 | 22.7 (18.3, 27.3) |
+| X1-RTN | 0.08961 | [0.08621, 0.09308] | - | 91.67% | 0.10253 | 15.7 (12.0, 19.7) |
 
 - Every checkpoint was scored twice, bitwise identical at all positions.
 - All six pairs of the four X1 checkpoints are separated by the token mean, including the closest pair (paper

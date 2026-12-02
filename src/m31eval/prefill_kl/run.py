@@ -202,7 +202,8 @@ def summarize(answers, root, ks):
     return {'answers': len(per[ks[0]]), 'positions': flips[1],
             'kl_answer_mean': {k: float(np.mean(per[k])) for k in ks},
             'kl_token_mean': {k: tok[k][0] / tok[k][1] for k in ks},
-            'top1_flip_rate': flips[0] / flips[1] if flips[1] else None}
+            'top1_flip_rate': flips[0] / flips[1] if flips[1] else None,
+            'top1_agreement': 1 - flips[0] / flips[1] if flips[1] else None}
 
 
 def cmd_compare(args):
