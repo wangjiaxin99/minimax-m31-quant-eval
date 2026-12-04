@@ -4,6 +4,8 @@ Status on 2026-12-02. All times are Beijing time. The KL method is described in 
 KL metric is the token mean (the QDA paper's): the sum of the per-position KL over all answer positions, divided by
 their number.
 
+The same experiment on a dense model (Qwen3.5-9B, X1 only) is in [qwen35-9b-mxfp4-progress.md](qwen35-9b-mxfp4-progress.md).
+
 Results are reported separately for the two quantization scopes, in [Part A](#part-a-routed-experts-only) and
 [Part B](#part-b-x1). BF16 is the shared reference row. Only the [AA-LCR control experiments](#aa-lcr-control-experiments)
 put the two scopes side by side, because comparing them is their purpose.
